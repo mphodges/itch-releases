@@ -46,7 +46,7 @@ let fbApp, fbAuth, fbFirestore;
     let _lastAppId = null, _lastVaultId = null;
 
     const MHCore = {
-        LIB_VERSION: "1.3.9",
+        LIB_VERSION: "1.3.10",
         verbosity: 1, // 0 = Critical/Errors, 1 = Standard Sync, 2 = Verbose Engine Diagnostics, 3 = Deep Debug
         
         // --- SHARED UTILS ---
@@ -150,6 +150,10 @@ let fbApp, fbAuth, fbFirestore;
              * @param {string} vaultId - The user's secret Sync Key.
              * @param {object} localData - The current local state of the app to be merged/pushed.
              * @param {object} callbacks - Object containing onUpdate, onError, onConflict and (optional, 1.3.8) onSynced handlers. onConflict can fire after connecting too, when newer cloud data meets unsynced local changes.
+             *   Optional (1.3.10) isEmpty(payload): true when a payload holds none of the app's data (for example no feeds). With it,
+             *   an upload of an empty payload over a cloud copy that is not empty is held, and onConflict asks which copy to keep
+             *   (without onConflict: disconnect and onError(PUSH_BLOCKED_EMPTY)); and a device whose data is empty by it takes the
+             *   cloud copy on connect without asking, as one with no data at all does. Without it, everything behaves as before.
              * @returns {Promise<boolean>} True if connection and handshake succeed.
              */
             connect: async function(configStr, appId, vaultId, localData, callbacks = {}) {
@@ -228,8 +232,8 @@ let fbApp, fbAuth, fbFirestore;
                         MHCore.log(`[MHCore] Cloud vault empty. Claiming with local data (TS: ${Date.now()}).`, null, 2);
                         await this.push(localData || {});
                         
-                    } else if (!localData || Object.keys(localData).length === 0) {
-                        // Scenario B: Local is empty. Pull cloud data silently.
+                    } else if (!localData || Object.keys(localData).length === 0 || this._isEmpty(localData)) {
+                        // Scenario B: Local is empty (or has none of the app's data, by its isEmpty check, 1.3.10). Pull cloud data silently.
                         MHCore.log(`[MHCore] Local empty. Pulling from cloud (TS: ${cloudData.lastUpdated}).`, null, 2);
                         if (callbacks.onUpdate) callbacks.onUpdate(cloudData.payload);
                         this._markSynced(cloudData.lastUpdated, false);
@@ -328,15 +332,24 @@ let fbApp, fbAuth, fbFirestore;
                 if (!isConnected || !activeVaultId || !activeAppId) return false;
                 const docRef = fbFirestore.doc(db, 'artifacts', activeAppId, 'public', 'data', 'vaults', activeVaultId);
                 let staleCloud = null;
+                let emptyOverCloud = null;
                 try {
                     const pushTime = await fbFirestore.runTransaction(db, async (tx) => {
                         staleCloud = null;
+                        emptyOverCloud = null;
                         const snap = await tx.get(docRef);
                         const cloudData = snap.exists() ? snap.data() : null;
                         const cloudTime = cloudData ? (cloudData.lastUpdated || 0) : 0;
                         if (cloudTime > memLastSynced && !forceOverwrite) {
                             staleCloud = cloudData;
                             throw new Error("PUSH_BLOCKED_STALE_STATE");
+                        }
+                        // 1.3.10: never replace a cloud copy that has the app's data with one that has none, unless the
+                        // user chose to (forceOverwrite, from the conflict choice). Seen in Fonsai: a reset device uploaded
+                        // its empty state and every other device then took it.
+                        if (!forceOverwrite && cloudData && this._isEmpty(payload) && !this._isEmpty(cloudData.payload, true)) {
+                            emptyOverCloud = cloudData;
+                            throw new Error("PUSH_BLOCKED_EMPTY");
                         }
                         // Strictly later than anything this device or the cloud has seen, despite clock drift
                         const t = Math.max(Date.now(), memLastSynced + 1, cloudTime + 1);
@@ -353,6 +366,16 @@ let fbApp, fbAuth, fbFirestore;
                     if (_callbacks.onSynced) _callbacks.onSynced(pushTime);
                     return true;
                 } catch (err) {
+                    if (emptyOverCloud) {
+                        MHCore.log(`[MHCore] Push held: this copy is empty and the cloud's is not (cloud TS: ${emptyOverCloud.lastUpdated}).`, null, 0);
+                        if (_callbacks.onConflict) {
+                            this._raiseConflict(emptyOverCloud);
+                        } else {
+                            this.disconnect();
+                            if (_onError) _onError(new Error("PUSH_BLOCKED_EMPTY"));
+                        }
+                        return false;
+                    }
                     if (staleCloud) {
                         MHCore.log(`[MHCore] Push blocked! Cloud has newer data (${staleCloud.lastUpdated} > ${memLastSynced}).`, null, 0);
                         if (_callbacks.onConflict) {
@@ -391,6 +414,16 @@ let fbApp, fbAuth, fbFirestore;
                     }
                     if (after) after();
                 });
+            },
+
+            /**
+             * @private
+             * The app's isEmpty check (1.3.10), or false when it has none or it throws. `fallback` is the answer when
+             * the check throws: a faulty check never holds an upload back.
+             */
+            _isEmpty: function(payload, fallback = false) {
+                if (!_callbacks || typeof _callbacks.isEmpty !== 'function') return false;
+                try { return !!_callbacks.isEmpty(payload); } catch (e) { return fallback; }
             },
 
             /**
