@@ -35,6 +35,7 @@ let fbApp, fbAuth, fbFirestore;
     // the cloud has not confirmed; while it is set, newer cloud data raises the conflict choice instead
     // of overwriting. `_pendingPayload` is the latest state the app handed over, retried on reconnect.
     let _callbacks = {};
+    let _refused = false; // 1.3.11: the server refused the latest payload as invalid; not retried until the app pushes again
     let _dirty = false;
     let _pendingPayload = null;
     let _pushSeq = 0;
@@ -46,7 +47,7 @@ let fbApp, fbAuth, fbFirestore;
     let _lastAppId = null, _lastVaultId = null;
 
     const MHCore = {
-        LIB_VERSION: "1.3.10",
+        LIB_VERSION: "1.3.11",
         verbosity: 1, // 0 = Critical/Errors, 1 = Standard Sync, 2 = Verbose Engine Diagnostics, 3 = Deep Debug
         
         // --- SHARED UTILS ---
@@ -154,6 +155,9 @@ let fbApp, fbAuth, fbFirestore;
              *   an upload of an empty payload over a cloud copy that is not empty is held, and onConflict asks which copy to keep
              *   (without onConflict: disconnect and onError(PUSH_BLOCKED_EMPTY)); and a device whose data is empty by it takes the
              *   cloud copy on connect without asking, as one with no data at all does. Without it, everything behaves as before.
+             *   1.3.11: uploads are cleaned as JSON first (undefined values dropped, as the device's own storage does), and an
+             *   upload the server refuses as invalid data calls onError(PUSH_REFUSED, with .detail and .code), sets sync.lastError,
+             *   keeps the change unsynced and is not retried until the app pushes again.
              * @returns {Promise<boolean>} True if connection and handshake succeed.
              */
             connect: async function(configStr, appId, vaultId, localData, callbacks = {}) {
@@ -303,6 +307,11 @@ let fbApp, fbAuth, fbFirestore;
              * @returns {Promise<boolean>} True if the push was successful.
              */
             push: function(payload, forceOverwrite = false) {
+                // 1.3.11: upload exactly what the device's own JSON storage would keep. Firestore refuses any undefined
+                // value ("Unsupported field value: undefined") and the whole upload with it; seen in Flow, where an
+                // optional field left undefined stopped every upload while the app still showed it was connected.
+                payload = MHCore.sync._cleanPayload(payload);
+                _refused = false;
                 if (!isConnected || !user || !activeVaultId || !activeAppId) {
                     // Not connected, for example the app opened offline and connect failed: remember the change, so
                     // the next connect asks before taking a newer cloud copy, or sends it if the cloud has not moved (1.3.9).
@@ -361,6 +370,7 @@ let fbApp, fbAuth, fbFirestore;
                     });
                     // Still dirty if a newer push is waiting behind this one
                     this._markSynced(pushTime, seq !== _pushSeq);
+                    MHCore.sync.lastError = null;
                     MHCore.log(`[MHCore] Pushed state to vault: ${activeVaultId} (TS: ${pushTime})`, null, 2);
                     // Optional (1.3.8): lets the app clear a "sync problem" state after a retried upload
                     if (_callbacks.onSynced) _callbacks.onSynced(pushTime);
@@ -384,6 +394,15 @@ let fbApp, fbAuth, fbFirestore;
                             this.disconnect();
                             if (_onError) _onError(new Error("PUSH_BLOCKED_STALE_STATE"));
                         }
+                        return false;
+                    }
+                    if (MHCore.sync._isRefusal(err)) {
+                        // 1.3.11: the data itself was refused (for example a list inside a list, or over the 1 MB limit).
+                        // Retrying cannot help: keep the change (still dirty), stop retrying it, and tell the app.
+                        _refused = true;
+                        MHCore.sync.lastError = err.message;
+                        MHCore.log(`[MHCore] Push refused by the server: ${err.message}. Not retried until the app pushes again.`, null, 0);
+                        if (_onError) { const e = new Error("PUSH_REFUSED"); e.detail = err.message; e.code = err.code; _onError(e); }
                         return false;
                     }
                     MHCore.log(`[MHCore] Sync Push Error: ${err.message}. Kept for retry.`, null, 0);
@@ -421,6 +440,25 @@ let fbApp, fbAuth, fbFirestore;
              * The app's isEmpty check (1.3.10), or false when it has none or it throws. `fallback` is the answer when
              * the check throws: a faulty check never holds an upload back.
              */
+            _cleanPayload: function(payload) {
+                if (payload === undefined || payload === null) return {};
+                return JSON.parse(JSON.stringify(payload));
+            },
+
+            /**
+             * @private
+             * True when Firestore refused the data itself rather than the connection failing (1.3.11): invalid data is
+             * reported as 'invalid-argument', also thrown before any network call; an oversized document likewise.
+             */
+            _isRefusal: function(err) {
+                const code = String(err?.code ?? '');
+                const msg = String(err?.message ?? '');
+                return code === 'invalid-argument' || code === 'firestore/invalid-argument' || /invalid data|Unsupported field value|exceeds the maximum allowed size|Nested arrays are not supported/i.test(msg);
+            },
+
+            /** Message of the last upload the server refused (1.3.11), or null. Cleared by the next successful upload. */
+            lastError: null,
+
             _isEmpty: function(payload, fallback = false) {
                 if (!_callbacks || typeof _callbacks.isEmpty !== 'function') return false;
                 try { return !!_callbacks.isEmpty(payload); } catch (e) { return fallback; }
@@ -431,7 +469,7 @@ let fbApp, fbAuth, fbFirestore;
              * Retries the latest unsynced state once the network is back (nothing happens when nothing is waiting).
              */
             _retryPending: function(source) {
-                if (!isConnected || !_dirty || !_pendingPayload || _conflictOpen) return;
+                if (!isConnected || !_dirty || !_pendingPayload || _conflictOpen || _refused) return;
                 MHCore.log(`[MHCore] Retrying unsynced changes (${source}).`, null, 2);
                 this.push(_pendingPayload);
             },
@@ -463,6 +501,8 @@ let fbApp, fbAuth, fbFirestore;
                 _pendingPayload = null;
                 _conflictOpen = false;
                 _ownPushTimes = [];
+                _refused = false;
+                MHCore.sync.lastError = null;
                 _lastAppId = null;
                 _lastVaultId = null;
                 MHCore.log("[MHCore] Sync disconnected and trust manifest cleared.", null, 2);
