@@ -9,5 +9,6 @@
       "assets/audio/voice/*/*.mp3",
       "assets/js/"
     ]
-  }
+  },
+  "dev_version_file": "www/index.html"
 }

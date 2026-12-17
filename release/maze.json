@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.1",
   "version_file": "www/js/constants/data.js",
   "url": "https://matthodges.itch.io/maze",
   "bundle_rules": {
@@ -9,5 +9,6 @@
       "js/"
     ]
   },
-  "notes": "Prepared for 1.0.0 release."
+  "notes": "Prepared for 1.1.1 release.",
+  "dev_version_file": "www/js/constants/data.js"
 }

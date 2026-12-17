@@ -8,5 +8,6 @@
       "**/*"
     ]
   },
-  "notes": "Prepared for 1.0.0 release."
+  "notes": "Prepared for 1.0.0 release.",
+  "dev_version_file": "src/components/engine/overlayConstants.js"
 }

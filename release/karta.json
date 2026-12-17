@@ -7,5 +7,6 @@
       "assets/"
     ]
   },
-  "notes": "Prepared for 2.1.0 release."
+  "notes": "Prepared for 2.1.0 release.",
+  "dev_version_file": "www/index.html"
 }

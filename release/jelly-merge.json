@@ -1,5 +1,5 @@
 {
-  "version": "3.9",
+  "version": "4.0",
   "inject_files": [
     "data/jelly-merge-themes.json"
   ],
@@ -8,6 +8,9 @@
       "index.html",
       "assets/data/",
       "assets/js/",
+      "assets/fonts/",
+      "assets/icons/",
+      "assets/sfx/",
       "assets/themes/**/spritesheet.png",
       "assets/themes/**/spritesheet.json",
       "assets/themes/**/map_*.jpg"
@@ -17,5 +20,6 @@
     ]
   },
   "url": "https://matthodges.itch.io/jelly-merge",
-  "notes": "Prepared for 3.9 release."
+  "notes": "Prepared for 4.0 release.",
+  "dev_version_file": "www/index.html"
 }
