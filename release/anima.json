@@ -7,8 +7,8 @@
       "assets/"
     ]
   },
-  "version_file": "src/App.jsx",
+  "version_file": "src/appConfig.js",
   "build_cmd": "npm run build",
   "notes": "Prepared for 1.4.0 release.",
-  "dev_version_file": "src/App.jsx"
+  "dev_version_file": "src/appConfig.js"
 }
