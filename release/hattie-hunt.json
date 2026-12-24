@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0",
-  "url": "https://matthodges.itch.io/hattie-hunt",
+  "version": "0.9.0",
+  "url": "https://matthodges.itch.io/hatties-world",
   "bundle_rules": {
     "include": [
       "index.html",
@@ -10,6 +10,6 @@
   },
   "version_file": "src/config.ts",
   "build_cmd": "npm run build",
-  "notes": "New app (2026-12-24), unreleased. The itch page does not exist yet; the user creates it, and this url is corrected to the page's address then.",
+  "notes": "Prepared for 0.9.0 release.",
   "dev_version_file": "src/config.ts"
 }
