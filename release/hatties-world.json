@@ -1,5 +1,5 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "url": "https://matthodges.itch.io/hatties-world",
   "bundle_rules": {
     "include": [
@@ -10,6 +10,6 @@
   },
   "version_file": "src/config.ts",
   "build_cmd": "npm run build",
-  "notes": "Prepared for 1.2.0 release.",
+  "notes": "Prepared for 1.3.0 release.",
   "dev_version_file": "src/config.ts"
 }
